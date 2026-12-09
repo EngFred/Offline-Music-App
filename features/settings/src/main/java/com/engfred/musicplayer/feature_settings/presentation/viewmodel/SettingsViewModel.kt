@@ -5,7 +5,6 @@ import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.engfred.musicplayer.core.domain.repository.PlaybackController
 import com.engfred.musicplayer.core.domain.usecases.CheckForUpdateUseCase
 import com.engfred.musicplayer.feature_automix.domain.model.AutoMixSettings
 import com.engfred.musicplayer.feature_automix.domain.repository.AutoMixRepository
@@ -18,7 +17,6 @@ import com.engfred.musicplayer.feature_settings.domain.usecases.UpdatePlaylistLa
 import com.engfred.musicplayer.feature_settings.domain.usecases.UpdateThemeUseCase
 import com.engfred.musicplayer.feature_settings.domain.usecases.UpdateWidgetBackgroundModeUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,15 +38,12 @@ class SettingsViewModel @Inject constructor(
     private val updateAudioFileTypeFilterUseCase: UpdateAudioFileTypeFilterUseCase,
     private val updateWidgetBackgroundModeUseCase: UpdateWidgetBackgroundModeUseCase,
     private val autoMixRepository: AutoMixRepository,
-    playbackController: PlaybackController,
     private val checkForUpdateUseCase: CheckForUpdateUseCase,
     @Named("versionName") private val versionName: String
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsScreenState())
     val uiState: StateFlow<SettingsScreenState> = _uiState.asStateFlow()
-    private var cueCollectionJob: Job? = null
-    private var observedCueTrackId: Long? = null
 
     init {
         getAppSettingsUseCase().onEach { appSettings ->
@@ -65,29 +60,6 @@ class SettingsViewModel @Inject constructor(
 
         autoMixRepository.observeSettings().onEach { settings ->
             _uiState.update { it.copy(autoMixSettings = settings) }
-        }.launchIn(viewModelScope)
-
-        playbackController.getPlaybackState().onEach { playbackState ->
-            val audioFile = playbackState.currentAudioFile
-            _uiState.update {
-                it.copy(
-                    currentTrackId = audioFile?.id,
-                    currentTrackTitle = audioFile?.title,
-                    currentPlaybackPositionMs = playbackState.playbackPositionMs
-                )
-            }
-            if (audioFile?.id != observedCueTrackId) {
-                observedCueTrackId = audioFile?.id
-                cueCollectionJob?.cancel()
-                cueCollectionJob = audioFile?.let { current ->
-                    autoMixRepository.observeCues(current.id)
-                        .onEach { cues -> _uiState.update { it.copy(currentTrackCues = cues) } }
-                        .launchIn(viewModelScope)
-                }
-                if (audioFile == null) {
-                    _uiState.update { it.copy(currentTrackCues = null) }
-                }
-            }
         }.launchIn(viewModelScope)
 
         getAudioFileTypeFilterUseCase().onEach { filter ->
@@ -204,35 +176,4 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setCurrentTrackMixInCue() {
-        updateCurrentTrackCue(isMixIn = true, positionMs = _uiState.value.currentPlaybackPositionMs)
-    }
-
-    fun setCurrentTrackMixOutCue() {
-        updateCurrentTrackCue(isMixIn = false, positionMs = _uiState.value.currentPlaybackPositionMs)
-    }
-
-    fun clearCurrentTrackCues() {
-        val trackId = _uiState.value.currentTrackId ?: return
-        viewModelScope.launch {
-            try {
-                autoMixRepository.setMixInCue(trackId, null)
-                autoMixRepository.setMixOutCue(trackId, null)
-            } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Failed to clear track cues: ${e.localizedMessage}") }
-            }
-        }
-    }
-
-    private fun updateCurrentTrackCue(isMixIn: Boolean, positionMs: Long) {
-        val trackId = _uiState.value.currentTrackId ?: return
-        viewModelScope.launch {
-            try {
-                if (isMixIn) autoMixRepository.setMixInCue(trackId, positionMs)
-                else autoMixRepository.setMixOutCue(trackId, positionMs)
-            } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Failed to save track cue: ${e.localizedMessage}") }
-            }
-        }
-    }
 }

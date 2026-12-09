@@ -2,7 +2,6 @@ package com.engfred.musicplayer.feature_automix
 
 import com.engfred.musicplayer.feature_automix.domain.model.AutoMixSettings
 import com.engfred.musicplayer.feature_automix.domain.model.TrackAudioAnalysis
-import com.engfred.musicplayer.feature_automix.domain.model.TrackMixCues
 import com.engfred.musicplayer.feature_automix.domain.planning.TransitionPlanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,8 +15,6 @@ class TransitionPlannerTest {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = 120.0),
             incoming = analysis(id = 2L, bpm = 124.0, introStartMs = 750L),
-            outgoingCues = null,
-            incomingCues = null,
             settings = AutoMixSettings(transitionBeats = 16, maxTempoAdjustmentPercent = 6)
         )
 
@@ -36,8 +33,6 @@ class TransitionPlannerTest {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = 90.0),
             incoming = analysis(id = 2L, bpm = 130.0),
-            outgoingCues = null,
-            incomingCues = null,
             settings = AutoMixSettings()
         )
 
@@ -47,12 +42,10 @@ class TransitionPlannerTest {
     }
 
     @Test
-    fun skipsTransitionWhenIncomingCueLeavesTooLittlePlayableAudio() {
+    fun skipsTransitionWhenAutomaticIntroLeavesTooLittlePlayableAudio() {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = null),
-            incoming = analysis(id = 2L, bpm = null),
-            outgoingCues = null,
-            incomingCues = TrackMixCues(2L, mixInMs = 178_000L),
+            incoming = analysis(id = 2L, bpm = null, introStartMs = 178_000L),
             settings = AutoMixSettings()
         )
 
@@ -64,8 +57,6 @@ class TransitionPlannerTest {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = null, loudnessDb = -40.0),
             incoming = analysis(id = 2L, bpm = null, loudnessDb = -5.0),
-            outgoingCues = null,
-            incomingCues = null,
             settings = AutoMixSettings(normalizeLoudness = true)
         )
 
@@ -78,8 +69,6 @@ class TransitionPlannerTest {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = null, loudnessDb = -40.0),
             incoming = analysis(id = 2L, bpm = null, loudnessDb = -5.0),
-            outgoingCues = null,
-            incomingCues = null,
             settings = AutoMixSettings(normalizeLoudness = false)
         )
 
@@ -92,26 +81,10 @@ class TransitionPlannerTest {
         val plan = TransitionPlanner.plan(
             outgoing = analysis(id = 1L, bpm = null).copy(durationMs = 7_999L),
             incoming = analysis(id = 2L, bpm = null),
-            outgoingCues = null,
-            incomingCues = null,
             settings = AutoMixSettings()
         )
 
         assertEquals(null, plan)
-    }
-
-    @Test
-    fun userCuesOverrideAutomaticCueSelection() {
-        val plan = TransitionPlanner.plan(
-            outgoing = analysis(id = 1L, bpm = null),
-            incoming = analysis(id = 2L, bpm = null),
-            outgoingCues = TrackMixCues(1L, mixOutMs = 170_000L),
-            incomingCues = TrackMixCues(2L, mixInMs = 12_000L),
-            settings = AutoMixSettings()
-        )
-
-        assertEquals(170_000L, plan?.outgoingStartMs)
-        assertEquals(12_000L, plan?.incomingStartMs)
     }
 
     @Test
@@ -120,8 +93,6 @@ class TransitionPlannerTest {
             val plan = TransitionPlanner.plan(
                 outgoing = analysis(id = 1L, bpm = null),
                 incoming = analysis(id = 2L, bpm = null),
-                outgoingCues = null,
-                incomingCues = null,
                 settings = AutoMixSettings(startAtPercent = percent)
             )
 

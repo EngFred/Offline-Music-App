@@ -16,8 +16,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -161,51 +159,43 @@ class AutoMixPlaybackCoordinator(
                         }
                     )
                 )
-                combine(
-                    repository.observeCues(outgoing.id),
-                    repository.observeCues(incomingTrack.id)
-                ) { outgoingCues, incomingCues -> outgoingCues to incomingCues }
-                    .collectLatest { (outgoingCues, incomingCues) ->
-                        val currentSettings = withContext(Dispatchers.Main.immediate) { settings }
-                        val plan = withContext(Dispatchers.Default) {
-                            TransitionPlanner.plan(
-                                outgoing = effectiveOutgoingProfile,
-                                incoming = incomingProfile,
-                                outgoingCues = outgoingCues,
-                                incomingCues = incomingCues,
-                                settings = currentSettings
-                            )
-                        }
+                val currentSettings = withContext(Dispatchers.Main.immediate) { settings }
+                val plan = withContext(Dispatchers.Default) {
+                    TransitionPlanner.plan(
+                        outgoing = effectiveOutgoingProfile,
+                        incoming = incomingProfile,
+                        settings = currentSettings
+                    )
+                }
 
-                        withContext(Dispatchers.Main.immediate) {
-                            if (routeKey != nextRouteKey || mixer.isActive) return@withContext
-                            transitionPlan = plan
-                            preparedTargetId = null
-                            incoming.pause()
-                            incoming.stop()
-                            incoming.clearMediaItems()
-                            if (plan != null) {
-                                val mediaItems = (0 until foreground.mediaItemCount)
-                                    .map(foreground::getMediaItemAt)
-                                if (
-                                    nextIndex !in mediaItems.indices ||
-                                    mediaItems[nextIndex].mediaId != incomingTrack.id.toString()
-                                ) {
-                                    Log.w(TAG, "Incoming queue changed while preparing AutoMix transition.")
-                                    resetRoute()
-                                    return@withContext
-                                }
-                                incoming.setMediaItems(mediaItems, nextIndex, plan.incomingStartMs)
-                                incoming.repeatMode = foreground.repeatMode
-                                incoming.setShuffleOrder(foreground.shuffleOrder)
-                                incoming.shuffleModeEnabled = foreground.shuffleModeEnabled
-                                incoming.playbackParameters = PlaybackParameters(plan.incomingPlaybackSpeed)
-                                incoming.volume = 0f
-                                incoming.prepare()
-                                preparedTargetId = incomingTrack.id
-                            }
+                withContext(Dispatchers.Main.immediate) {
+                    if (routeKey != nextRouteKey || mixer.isActive) return@withContext
+                    transitionPlan = plan
+                    preparedTargetId = null
+                    incoming.pause()
+                    incoming.stop()
+                    incoming.clearMediaItems()
+                    if (plan != null) {
+                        val mediaItems = (0 until foreground.mediaItemCount)
+                            .map(foreground::getMediaItemAt)
+                        if (
+                            nextIndex !in mediaItems.indices ||
+                            mediaItems[nextIndex].mediaId != incomingTrack.id.toString()
+                        ) {
+                            Log.w(TAG, "Incoming queue changed while preparing AutoMix transition.")
+                            resetRoute()
+                            return@withContext
                         }
+                        incoming.setMediaItems(mediaItems, nextIndex, plan.incomingStartMs)
+                        incoming.repeatMode = foreground.repeatMode
+                        incoming.setShuffleOrder(foreground.shuffleOrder)
+                        incoming.shuffleModeEnabled = foreground.shuffleModeEnabled
+                        incoming.playbackParameters = PlaybackParameters(plan.incomingPlaybackSpeed)
+                        incoming.volume = 0f
+                        incoming.prepare()
+                        preparedTargetId = incomingTrack.id
                     }
+                }
             } catch (error: Exception) {
                 Log.e(TAG, "Offline analysis/preload failed; keeping normal player transition.", error)
             }

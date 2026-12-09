@@ -2,7 +2,6 @@ package com.engfred.musicplayer.feature_automix.domain.planning
 
 import com.engfred.musicplayer.feature_automix.domain.model.AutoMixSettings
 import com.engfred.musicplayer.feature_automix.domain.model.TrackAudioAnalysis
-import com.engfred.musicplayer.feature_automix.domain.model.TrackMixCues
 import com.engfred.musicplayer.feature_automix.domain.model.TransitionPlan
 import kotlin.math.abs
 import kotlin.math.pow
@@ -20,8 +19,6 @@ object TransitionPlanner {
     fun plan(
         outgoing: TrackAudioAnalysis,
         incoming: TrackAudioAnalysis,
-        outgoingCues: TrackMixCues?,
-        incomingCues: TrackMixCues?,
         settings: AutoMixSettings
     ): TransitionPlan? {
         if (outgoing.durationMs < 8_000L || incoming.durationMs < 8_000L) return null
@@ -51,28 +48,19 @@ object TransitionPlanner {
         val automaticStartMs =
             (outgoing.durationMs * settings.startAtPercent.coerceIn(50, 90) / 100.0)
                 .roundToLong()
-        val desiredOutgoingStartMs = outgoingCues?.mixOutMs
-            ?.coerceIn(0L, outgoing.durationMs)
-            ?: alignedOutgoingStart(outgoing, automaticStartMs, beatPeriodMs)
+        val desiredOutgoingStartMs = alignedOutgoingStart(outgoing, automaticStartMs, beatPeriodMs)
         val outgoingStartMs = desiredOutgoingStartMs.coerceAtMost(maxOutgoingStartMs)
-        val incomingStartMs = incomingCues?.mixInMs
-            ?.coerceIn(0L, incoming.durationMs)
-            ?: alignedIncomingStart(incoming, incomingBpm.takeIf { beatMatched })
+        val incomingStartMs = alignedIncomingStart(incoming, incomingBpm.takeIf { beatMatched })
 
         val outgoingAvailableMs =
             outgoing.durationMs - outgoingStartMs - TRANSITION_GUARD_MS
         val incomingAvailableMs =
             ((incoming.durationMs - incomingStartMs - TRANSITION_GUARD_MS).coerceAtLeast(0L) /
                 (speed ?: 1f)).toLong()
-        val preferredOverlapMs = if (outgoingCues?.mixOutMs != null) {
-            outgoingAvailableMs
-        } else {
-            requestedOverlapMs
-        }
         val overlapDurationMs = minOf(
             outgoingAvailableMs,
             incomingAvailableMs,
-            preferredOverlapMs,
+            requestedOverlapMs,
             MAX_OVERLAP_MS
         )
         if (overlapDurationMs < MIN_OVERLAP_MS) return null

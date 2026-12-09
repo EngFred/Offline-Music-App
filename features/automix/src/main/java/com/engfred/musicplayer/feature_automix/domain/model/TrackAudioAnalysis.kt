@@ -11,9 +11,3 @@ data class TrackAudioAnalysis(
     val loudnessDb: Double?,
     val sourceFingerprint: String
 )
-
-data class TrackMixCues(
-    val trackId: Long,
-    val mixInMs: Long? = null,
-    val mixOutMs: Long? = null
-)

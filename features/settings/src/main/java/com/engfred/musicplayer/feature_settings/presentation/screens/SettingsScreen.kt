@@ -185,13 +185,7 @@ fun SettingsScreen(
         SettingsSectionGroup(title = "Auto Mix") {
             AutoMixSettingsPanel(
                 settings = uiState.autoMixSettings,
-                currentTrackTitle = uiState.currentTrackTitle,
-                currentPositionMs = uiState.currentPlaybackPositionMs,
-                currentCues = uiState.currentTrackCues,
-                onSettingsChange = viewModel::updateAutoMixSettings,
-                onSetMixIn = viewModel::setCurrentTrackMixInCue,
-                onSetMixOut = viewModel::setCurrentTrackMixOutCue,
-                onClearCues = viewModel::clearCurrentTrackCues
+                onSettingsChange = viewModel::updateAutoMixSettings
             )
         }
 

@@ -6,14 +6,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.engfred.musicplayer.feature_automix.data.local.AutoMixAnalysisDao
 import com.engfred.musicplayer.feature_automix.data.local.AutoMixAnalysisEntity
 import com.engfred.musicplayer.feature_automix.di.AutoMixPreferences
 import com.engfred.musicplayer.feature_automix.domain.model.AutoMixSettings
 import com.engfred.musicplayer.feature_automix.domain.model.TrackAudioAnalysis
-import com.engfred.musicplayer.feature_automix.domain.model.TrackMixCues
 import com.engfred.musicplayer.feature_automix.domain.repository.AutoMixRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -54,32 +52,6 @@ class AutoMixRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun observeCues(trackId: Long): Flow<TrackMixCues> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            TrackMixCues(
-                trackId = trackId,
-                mixInMs = preferences[cueInKey(trackId)],
-                mixOutMs = preferences[cueOutKey(trackId)]
-            )
-        }
-
-    override suspend fun setMixInCue(trackId: Long, positionMs: Long?) {
-        dataStore.edit { preferences ->
-            val key = cueInKey(trackId)
-            if (positionMs == null) preferences.remove(key) else preferences[key] = positionMs.coerceAtLeast(0L)
-        }
-    }
-
-    override suspend fun setMixOutCue(trackId: Long, positionMs: Long?) {
-        dataStore.edit { preferences ->
-            val key = cueOutKey(trackId)
-            if (positionMs == null) preferences.remove(key) else preferences[key] = positionMs.coerceAtLeast(0L)
-        }
-    }
-
     override suspend fun getCachedAnalysis(
         trackId: Long,
         fingerprint: String
@@ -94,9 +66,6 @@ class AutoMixRepositoryImpl @Inject constructor(
             analysisDao.upsert(AutoMixAnalysisEntity.fromDomain(analysis))
         }
     }
-
-    private fun cueInKey(trackId: Long) = longPreferencesKey("cue_in_$trackId")
-    private fun cueOutKey(trackId: Long) = longPreferencesKey("cue_out_$trackId")
 
     private companion object {
         val ENABLED = booleanPreferencesKey("enabled")
