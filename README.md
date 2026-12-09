@@ -73,6 +73,7 @@ include(":features:library")
 include(":features:player")
 include(":features:playlist")
 include(":features:settings")
+include(":features:automix")
 include(":features:trim")
 include(":features:edit")
 include(":features:video")
@@ -115,6 +116,7 @@ Refer to the `libs.versions.toml` for the full catalog.
 
 * Media3 (the modern successor to ExoPlayer) is used for playback and session management.
 * Audio playback logic lives primarily in the `:features:player` module.
+* Offline AutoMix is isolated in `:features:automix`: it analyzes local audio, caches profiles, plans cue/beat-aware overlaps, and coordinates a secondary player for mixing. Users can choose a persistent transition start percentage (50%, 70%, 80%, or 90%) or set per-track cues. BPM and loudness estimates are heuristic, so AutoMix uses a brief fallback blend or leaves normal playback intact when it cannot plan a safe transition; actual results vary by track and should not be treated as studio-grade beatmatching.
 * Video playback is separated into the `:features:video` module, keeping video library, player screen, and video playback state isolated from the audio player.
 
 ### Casting

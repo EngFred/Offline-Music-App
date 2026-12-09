@@ -17,7 +17,7 @@
       ],
       "attributes": [],
       "versionCode": 9,
-      "versionName": "2.17.0",
+      "versionName": "2.17.8",
       "outputFile": "app-armeabi-v7a-release.apk"
     },
     {
@@ -30,7 +30,7 @@
       ],
       "attributes": [],
       "versionCode": 9,
-      "versionName": "2.17.0",
+      "versionName": "2.17.8",
       "outputFile": "app-arm64-v8a-release.apk"
     }
   ],

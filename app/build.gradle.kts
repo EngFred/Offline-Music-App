@@ -73,6 +73,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":features:library"))
     implementation(project(":features:player"))
+    implementation(project(":features:automix"))
     implementation(project(":features:playlist"))
     implementation(project(":features:settings"))
     implementation(project(":features:trim"))

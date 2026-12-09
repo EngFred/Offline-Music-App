@@ -34,6 +34,9 @@ import com.engfred.musicplayer.core.mapper.AudioFileMapper
 import com.engfred.musicplayer.core.util.sortAudioFiles
 import com.engfred.musicplayer.core.data.audio.eq.BandEqAudioProcessor
 import com.engfred.musicplayer.core.domain.repository.ShuffleMode
+import com.engfred.musicplayer.feature_automix.data.playback.AutoMixPlaybackCoordinator
+import com.engfred.musicplayer.feature_automix.domain.analysis.TrackAnalyzer
+import com.engfred.musicplayer.feature_automix.domain.repository.AutoMixRepository
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import dagger.hilt.android.AndroidEntryPoint
@@ -52,6 +55,7 @@ private const val MUSIC_NOTIFICATION_CHANNEL_ID = "music_player_channel"
 private const val MUSIC_NOTIFICATION_ID = 1001
 private const val UNKNOWN_ARTIST = "Unknown Artist"
 private const val PERIODIC_SAVE_INTERVAL_MS = 5000L
+private const val AUTO_MIX_UPDATE_INTERVAL_MS = 50L
 private const val EXTRA_OPEN_AUDIO_PLAYER = "com.engfred.musicplayer.extra.OPEN_AUDIO_PLAYER"
 private const val EXTRA_OPEN_VIDEO_CAST = "com.engfred.musicplayer.extra.OPEN_VIDEO_CAST"
 
@@ -81,6 +85,12 @@ class PlaybackService : MediaSessionService() {
     lateinit var eqProcessor: BandEqAudioProcessor
 
     @Inject
+    lateinit var autoMixRepository: AutoMixRepository
+
+    @Inject
+    lateinit var trackAnalyzer: TrackAnalyzer
+
+    @Inject
     lateinit var audioFileMapper: AudioFileMapper
 
     @Inject
@@ -90,6 +100,9 @@ class PlaybackService : MediaSessionService() {
     lateinit var castPlaybackBridge: com.engfred.musicplayer.feature_player.data.cast.CastPlaybackBridge
 
     private lateinit var exoPlayer: ExoPlayer
+    private lateinit var incomingPlayer: ExoPlayer
+    private lateinit var autoMixEqProcessor: BandEqAudioProcessor
+    private var autoMixPlaybackCoordinator: AutoMixPlaybackCoordinator? = null
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var lastIdleDisplayInfo: WidgetDisplayInfo? = null
@@ -173,22 +186,27 @@ class PlaybackService : MediaSessionService() {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
 
-            val renderersFactory = object : DefaultRenderersFactory(this) {
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean
-                ): AudioSink {
-                    return DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(arrayOf(eqProcessor))
-                        .build()
-                }
-            }
-
-            exoPlayer = ExoPlayer.Builder(this, renderersFactory).build().apply {
+            exoPlayer = ExoPlayer.Builder(this, createRenderersFactory(eqProcessor)).build().apply {
                 setAudioAttributes(audioAttributes, true)
                 setHandleAudioBecomingNoisy(true)
             }
+            autoMixEqProcessor = BandEqAudioProcessor()
+            incomingPlayer = ExoPlayer.Builder(
+                this,
+                createRenderersFactory(autoMixEqProcessor)
+            ).build().apply {
+                setAudioAttributes(audioAttributes, false)
+                setHandleAudioBecomingNoisy(false)
+                volume = 0f
+            }
+            autoMixPlaybackCoordinator = AutoMixPlaybackCoordinator(
+                foreground = exoPlayer,
+                incoming = incomingPlayer,
+                repository = autoMixRepository,
+                analyzer = trackAnalyzer,
+                audioFileMapper = audioFileMapper,
+                scope = serviceScope
+            )
 
             val intent = Intent().setClassName(this, "${packageName}.MainActivity").apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -231,12 +249,15 @@ class PlaybackService : MediaSessionService() {
                     super.onIsPlayingChanged(isPlaying)
                     if (isPlaying) {
                         activePlayerRegistry.setActiveMediaType(com.engfred.musicplayer.core.domain.ActiveMediaType.AUDIO)
+                    } else if (!exoPlayer.playWhenReady) {
+                        autoMixPlaybackCoordinator?.onPlaybackPaused()
                     }
                     updateWidgetWithInfo()
                 }
 
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                     super.onMediaItemTransition(mediaItem, reason)
+                    autoMixPlaybackCoordinator?.onExternalTransition()
                     if (mediaItem == null) {
                         serviceScope.launch {
                             updateWidgetWithInfo()
@@ -248,6 +269,9 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onPositionDiscontinuity(reason: Int) {
                     super.onPositionDiscontinuity(reason)
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                        autoMixPlaybackCoordinator?.onSeek()
+                    }
                     updateWidgetWithInfo()
                 }
 
@@ -266,6 +290,18 @@ class PlaybackService : MediaSessionService() {
                 updateWidgetWithInfo()
                 if (castSessionManager.isConnected()) {
                     updateCastForegroundState()
+                }
+            }
+
+            serviceScope.launch {
+                while (true) {
+                    delay(AUTO_MIX_UPDATE_INTERVAL_MS)
+                    autoMixPlaybackCoordinator?.update(
+                        queue = sharedAudioDataSource.playingQueueAudioFiles.value,
+                        isLocalAudio = !castSessionManager.isConnected() &&
+                            activePlayerRegistry.activeMediaType.value ==
+                            com.engfred.musicplayer.core.domain.ActiveMediaType.AUDIO
+                    )
                 }
             }
 
@@ -322,6 +358,7 @@ class PlaybackService : MediaSessionService() {
                     if (settings.audioPreset != lastPreset) {
                         lastPreset = settings.audioPreset
                         eqProcessor.setPreset(settings.audioPreset)
+                        autoMixEqProcessor.setPreset(settings.audioPreset)
                     }
                 }
             }
@@ -374,6 +411,17 @@ class PlaybackService : MediaSessionService() {
             stopSelf()
         }
     }
+
+    private fun createRenderersFactory(processor: BandEqAudioProcessor): DefaultRenderersFactory =
+        object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(processor))
+                .build()
+        }
 
     private fun getIdleRepeatMode(): Int = when (preferredRepeatMode) {
         RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -611,11 +659,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        autoMixPlaybackCoordinator?.release()
+        autoMixPlaybackCoordinator = null
+        if (::incomingPlayer.isInitialized) incomingPlayer.release()
         serviceScope.cancel()
-        mediaSession?.run {
-            player.release()
-            release()
+        val session = mediaSession
+        if (session != null) {
+            session.player.release()
+            session.release()
             mediaSession = null
+        } else if (::exoPlayer.isInitialized) {
+            exoPlayer.release()
         }
         super.onDestroy()
     }

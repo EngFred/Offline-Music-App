@@ -40,6 +40,7 @@ import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.engfred.musicplayer.core.domain.model.AudioFileTypeFilter
 import com.engfred.musicplayer.core.domain.model.WidgetBackgroundMode
+import com.engfred.musicplayer.feature_automix.presentation.AutoMixSettingsPanel
 import com.engfred.musicplayer.feature_settings.presentation.components.AppVersionSection
 import com.engfred.musicplayer.feature_settings.presentation.components.ContactDeveloperSection
 import com.engfred.musicplayer.feature_settings.presentation.components.FlatToggleRow
@@ -178,6 +179,19 @@ fun SettingsScreen(
                 subtitle = "Safely remove duplicate audio files.",
                 icon = Icons.Rounded.CleaningServices,
                 onClick = onNavigateToDuplicates
+            )
+        }
+
+        SettingsSectionGroup(title = "Auto Mix") {
+            AutoMixSettingsPanel(
+                settings = uiState.autoMixSettings,
+                currentTrackTitle = uiState.currentTrackTitle,
+                currentPositionMs = uiState.currentPlaybackPositionMs,
+                currentCues = uiState.currentTrackCues,
+                onSettingsChange = viewModel::updateAutoMixSettings,
+                onSetMixIn = viewModel::setCurrentTrackMixInCue,
+                onSetMixOut = viewModel::setCurrentTrackMixOutCue,
+                onClearCues = viewModel::clearCurrentTrackCues
             )
         }
 

@@ -49,6 +49,7 @@ android {
 dependencies {
 
     implementation(project(":core"))
+    implementation(project(":features:automix"))
 
     // Android Core & Lifecycle
     implementation(libs.androidx.core.ktx)
