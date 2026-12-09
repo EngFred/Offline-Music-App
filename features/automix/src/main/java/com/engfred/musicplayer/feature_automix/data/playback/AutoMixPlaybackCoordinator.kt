@@ -24,20 +24,22 @@ import kotlinx.coroutines.withContext
 private const val TAG = "AutoMixCoordinator"
 
 class AutoMixPlaybackCoordinator(
-    private val foreground: ExoPlayer,
-    private val incoming: ExoPlayer,
+    foreground: ExoPlayer,
+    incoming: ExoPlayer,
     private val repository: AutoMixRepository,
     private val analyzer: TrackAnalyzer,
     private val audioFileMapper: AudioFileMapper,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onPlayerPromoted: (activePlayer: ExoPlayer, previousPlayer: ExoPlayer) -> Unit
 ) {
+    private var foreground = foreground
+    private var incoming = incoming
     private val mixer = CrossfadeMixer(foreground, incoming)
     private var settings = AutoMixSettings()
     private var settingsJob: Job? = null
     private var planningJob: Job? = null
     private var routeKey: Pair<Long, Long>? = null
     private var transitionPlan: com.engfred.musicplayer.feature_automix.domain.model.TransitionPlan? = null
-    private var targetIndex: Int = C.INDEX_UNSET
     private var preparedTargetId: Long? = null
 
     init {
@@ -61,15 +63,15 @@ class AutoMixPlaybackCoordinator(
             return
         }
         if (!foreground.isPlaying) {
-            if (mixer.isHandoff || foreground.playWhenReady) {
-                if (mixer.isActive) mixer.update()
+            if (foreground.playWhenReady) {
+                if (mixer.isActive) updateMixer()
             } else if (mixer.isActive) {
                 resetRoute()
             }
             return
         }
         if (mixer.isActive) {
-            mixer.update()
+            updateMixer()
             return
         }
         if (foreground.repeatMode == Player.REPEAT_MODE_ONE) {
@@ -105,19 +107,18 @@ class AutoMixPlaybackCoordinator(
             incoming.playbackState == Player.STATE_READY &&
             foreground.currentPosition >= plan.outgoingStartMs
         ) {
-            mixer.start(plan, targetIndex)
+            mixer.start(plan)
         }
     }
 
     fun onExternalTransition() {
-        if (!mixer.isHandoff || foreground.currentMediaItemIndex != targetIndex) {
-            resetRoute()
+        if (mixer.isActive) {
             mixer.restoreUnmixedPlayback()
         }
+        resetRoute()
     }
 
     fun onSeek() {
-        if (mixer.isHandoff && foreground.currentMediaItemIndex == targetIndex) return
         resetRoute()
     }
 
@@ -131,6 +132,16 @@ class AutoMixPlaybackCoordinator(
         settingsJob = null
     }
 
+    private fun updateMixer() {
+        if (!mixer.update()) return
+        val previousForeground = foreground
+        foreground = incoming
+        incoming = previousForeground
+        mixer.swapPlayers()
+        resetRoute()
+        onPlayerPromoted(foreground, incoming)
+    }
+
     private fun prepareTransition(
         outgoing: AudioFile,
         incomingTrack: AudioFile,
@@ -139,7 +150,6 @@ class AutoMixPlaybackCoordinator(
     ) {
         resetRoute()
         routeKey = nextRouteKey
-        targetIndex = nextIndex
         planningJob = scope.launch {
             try {
                 val currentProfile = loadAnalysis(outgoing)
@@ -175,10 +185,20 @@ class AutoMixPlaybackCoordinator(
                             incoming.stop()
                             incoming.clearMediaItems()
                             if (plan != null) {
-                                incoming.setMediaItem(
-                                    audioFileMapper.mapAudioFileToMediaItem(incomingTrack),
-                                    plan.incomingStartMs
-                                )
+                                val mediaItems = (0 until foreground.mediaItemCount)
+                                    .map(foreground::getMediaItemAt)
+                                if (
+                                    nextIndex !in mediaItems.indices ||
+                                    mediaItems[nextIndex].mediaId != incomingTrack.id.toString()
+                                ) {
+                                    Log.w(TAG, "Incoming queue changed while preparing AutoMix transition.")
+                                    resetRoute()
+                                    return@withContext
+                                }
+                                incoming.setMediaItems(mediaItems, nextIndex, plan.incomingStartMs)
+                                incoming.repeatMode = foreground.repeatMode
+                                incoming.setShuffleOrder(foreground.shuffleOrder)
+                                incoming.shuffleModeEnabled = foreground.shuffleModeEnabled
                                 incoming.playbackParameters = PlaybackParameters(plan.incomingPlaybackSpeed)
                                 incoming.volume = 0f
                                 incoming.prepare()
@@ -210,7 +230,6 @@ class AutoMixPlaybackCoordinator(
         mixer.abort()
         routeKey = null
         transitionPlan = null
-        targetIndex = C.INDEX_UNSET
         preparedTargetId = null
     }
 }

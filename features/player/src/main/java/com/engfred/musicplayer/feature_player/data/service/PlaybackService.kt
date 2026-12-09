@@ -102,6 +102,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var incomingPlayer: ExoPlayer
     private lateinit var autoMixEqProcessor: BandEqAudioProcessor
+    private lateinit var playerAudioAttributes: androidx.media3.common.AudioAttributes
+    private var playbackListener: Player.Listener? = null
     private var autoMixPlaybackCoordinator: AutoMixPlaybackCoordinator? = null
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -181,13 +183,13 @@ class PlaybackService : MediaSessionService() {
         }
 
         try {
-            val audioAttributes = AudioAttributes.Builder()
+            playerAudioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
 
             exoPlayer = ExoPlayer.Builder(this, createRenderersFactory(eqProcessor)).build().apply {
-                setAudioAttributes(audioAttributes, true)
+                setAudioAttributes(playerAudioAttributes, true)
                 setHandleAudioBecomingNoisy(true)
             }
             autoMixEqProcessor = BandEqAudioProcessor()
@@ -195,7 +197,7 @@ class PlaybackService : MediaSessionService() {
                 this,
                 createRenderersFactory(autoMixEqProcessor)
             ).build().apply {
-                setAudioAttributes(audioAttributes, false)
+                setAudioAttributes(playerAudioAttributes, false)
                 setHandleAudioBecomingNoisy(false)
                 volume = 0f
             }
@@ -205,7 +207,8 @@ class PlaybackService : MediaSessionService() {
                 repository = autoMixRepository,
                 analyzer = trackAnalyzer,
                 audioFileMapper = audioFileMapper,
-                scope = serviceScope
+                scope = serviceScope,
+                onPlayerPromoted = ::promoteAutoMixPlayer
             )
 
             val intent = Intent().setClassName(this, "${packageName}.MainActivity").apply {
@@ -243,7 +246,7 @@ class PlaybackService : MediaSessionService() {
                 isFullShown = lastIdleDisplayInfo != null
             }
 
-            exoPlayer.addListener(object : Player.Listener {
+            val listener = object : Player.Listener {
                 @RequiresApi(Build.VERSION_CODES.P)
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     super.onIsPlayingChanged(isPlaying)
@@ -284,7 +287,9 @@ class PlaybackService : MediaSessionService() {
                     super.onShuffleModeEnabledChanged(shuffleModeEnabled)
                     updateWidgetWithInfo()
                 }
-            })
+            }
+            playbackListener = listener
+            exoPlayer.addListener(listener)
 
             castPlaybackBridge.onCastStateUpdated = {
                 updateWidgetWithInfo()
@@ -656,6 +661,30 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
+    }
+
+    private fun promoteAutoMixPlayer(activePlayer: ExoPlayer, previousPlayer: ExoPlayer) {
+        val session = checkNotNull(mediaSession) {
+            "Cannot promote AutoMix player before the media session is initialized."
+        }
+        session.setPlayer(activePlayer)
+        playbackListener?.let { listener ->
+            previousPlayer.removeListener(listener)
+            activePlayer.addListener(listener)
+        }
+
+        exoPlayer = activePlayer
+        incomingPlayer = previousPlayer
+        previousPlayer.pause()
+        previousPlayer.stop()
+        previousPlayer.clearMediaItems()
+        previousPlayer.volume = 0f
+        previousPlayer.playbackParameters = androidx.media3.common.PlaybackParameters.DEFAULT
+        previousPlayer.setAudioAttributes(playerAudioAttributes, false)
+        previousPlayer.setHandleAudioBecomingNoisy(false)
+        activePlayer.setAudioAttributes(playerAudioAttributes, true)
+        activePlayer.setHandleAudioBecomingNoisy(true)
+        updateWidgetWithInfo()
     }
 
     override fun onDestroy() {
